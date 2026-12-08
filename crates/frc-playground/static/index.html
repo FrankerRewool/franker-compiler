@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Franker Playground</title>
+<style>
+  :root {
+    --bg: #f6f7f9; --panel: #ffffff; --fg: #1d2129; --muted: #667085; --border: #e3e6ea;
+    --accent: #2f6feb; --accent-fg: #ffffff; --err: #c62828; --warn: #b26a00; --ok: #2e7d32;
+    --mono: ui-monospace, "JetBrains Mono", "Fira Code", Menlo, Consolas, monospace;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #0f1115; --panel: #171a21; --fg: #e6e8ec; --muted: #9aa3b2; --border: #2a2f3a;
+      --accent: #6ea0ff; --accent-fg: #0f1115; --err: #ff6b6b; --warn: #ffb74d; --ok: #7bd88f;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--fg); font: 14px/1.45 system-ui, sans-serif; }
+  header { display: flex; align-items: center; gap: 12px; padding: 10px 16px; border-bottom: 1px solid var(--border); background: var(--panel); flex-wrap: wrap; }
+  header h1 { font-size: 16px; margin: 0; }
+  header .meta { color: var(--muted); font-size: 12px; }
+  select, button, input { font: inherit; padding: 6px 10px; border-radius: 6px; border: 1px solid var(--border); background: var(--panel); color: var(--fg); }
+  button.primary { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); cursor: pointer; }
+  button:disabled { opacity: .6; cursor: wait; }
+  main { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; padding: 12px 16px; height: calc(100vh - 54px); }
+  @media (max-width: 900px) { main { grid-template-columns: 1fr; height: auto; } }
+  .pane { display: flex; flex-direction: column; min-height: 240px; background: var(--panel); border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
+  .pane > .bar { display: flex; gap: 6px; padding: 6px 8px; border-bottom: 1px solid var(--border); align-items: center; }
+  .bar .tab { padding: 4px 10px; border-radius: 6px; cursor: pointer; border: 1px solid transparent; color: var(--muted); }
+  .bar .tab.active { color: var(--fg); border-color: var(--border); background: var(--bg); }
+  textarea, pre { flex: 1; margin: 0; padding: 10px; font: 13px/1.5 var(--mono); border: 0; background: transparent; color: var(--fg); resize: none; outline: none; overflow: auto; white-space: pre; }
+  pre.diag .e { color: var(--err); } pre.diag .w { color: var(--warn); }
+  .status { margin-left: auto; font-size: 12px; color: var(--muted); }
+  .status.ok { color: var(--ok); } .status.bad { color: var(--err); }
+  label.inl { color: var(--muted); font-size: 12px; display: flex; align-items: center; gap: 6px; }
+  .hidden { display: none !important; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Franker Playground</h1>
+  <span class="meta" id="info">frcc …</span>
+  <label class="inl">opt
+    <select id="opt">
+      <option value="0">-O0</option><option value="1">-O1</option><option value="2" selected>-O2</option>
+      <option value="3">-O3</option><option value="s">-Os</option><option value="z">-Oz</option>
+    </select>
+  </label>
+  <label class="inl"><input type="checkbox" id="run" checked> run program</label>
+  <button class="primary" id="go">Compile (Ctrl+Enter)</button>
+  <span class="status" id="status"></span>
+</header>
+<main>
+  <section class="pane">
+    <div class="bar"><span class="tab active">source.c</span><span class="status" id="srcinfo"></span></div>
+    <textarea id="src" spellcheck="false">#include &lt;stdio.h&gt;
+
+int fib(int n) { return n &lt; 2 ? n : fib(n - 1) + fib(n - 2); }
+
+int main(void) {
+    for (int i = 0; i &lt; 10; i++)
+        printf("fib(%d) = %d\n", i, fib(i));
+    return 0;
+}
+</textarea>
+  </section>
+  <section class="pane">
+    <div class="bar">
+      <span class="tab active" data-t="out">Output</span>
+      <span class="tab" data-t="diag">Diagnostics</span>
+      <span class="tab" data-t="ir">FIR</span>
+      <span class="tab" data-t="asm">Machine code</span>
+      <span class="tab" data-t="stats">Stats</span>
+    </div>
+    <pre id="out"></pre>
+    <pre id="diag" class="diag hidden"></pre>
+    <pre id="ir" class="hidden"></pre>
+    <pre id="asm" class="hidden"></pre>
+    <pre id="stats" class="hidden"></pre>
+  </section>
+</main>
+<script>
+(function () {
+  const $ = id => document.getElementById(id);
+  const panes = ['out', 'diag', 'ir', 'asm', 'stats'];
+  function show(t) {
+    panes.forEach(p => $(p).classList.toggle('hidden', p !== t));
+    document.querySelectorAll('.tab[data-t]').forEach(el => el.classList.toggle('active', el.dataset.t === t));
+    try { localStorage.setItem('frc.tab', t); } catch (e) {}
+  }
+  document.querySelectorAll('.tab[data-t]').forEach(el => el.addEventListener('click', () => show(el.dataset.t)));
+  function esc(s) { return s.replace(/[&<>]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;'}[c])); }
+  function colorDiag(s) {
+    return s.split('\n').map(l => {
+      if (/\berror(\[|:)/.test(l)) return '<span class="e">' + esc(l) + '</span>';
+      if (/\bwarning(\[|:)/.test(l)) return '<span class="w">' + esc(l) + '</span>';
+      return esc(l);
+    }).join('\n');
+  }
+  async function compile() {
+    const btn = $('go'); btn.disabled = true;
+    $('status').textContent = 'compiling…'; $('status').className = 'status';
+    const body = { source: $('src').value, opt: $('opt').value, run: $('run').checked, stdin: '' };
+    try {
+      const t0 = performance.now();
+      const r = await fetch('/api/compile', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+      const j = await r.json();
+      const ms = (performance.now() - t0).toFixed(0);
+      $('diag').innerHTML = colorDiag(j.diagnostics || '') || '(no diagnostics)';
+      $('ir').textContent = j.ir || '';
+      $('asm').textContent = j.asm || '';
+      $('stats').textContent = j.stats ? JSON.stringify(j.stats, null, 2) : '';
+      let out = '';
+      if (j.error) out += 'error: ' + j.error + '\n';
+      if (!j.ok) { out += (j.diagnostics || ''); show('out'); $('status').textContent = 'failed (' + ms + ' ms)'; $('status').className = 'status bad'; }
+      else if (j.run) {
+        out += j.run.stdout;
+        if (j.run.stderr) out += '\n[stderr]\n' + j.run.stderr;
+        out += '\n[exit code ' + (j.run.timed_out ? 'timeout after 5 s' : j.run.exit_code) + ', ran in ' + j.run.elapsed_ms.toFixed(1) + ' ms]';
+        $('status').textContent = 'ok (' + ms + ' ms round trip)'; $('status').className = 'status ok';
+      } else { out += '(compiled; program not run)'; $('status').textContent = 'ok (' + ms + ' ms)'; $('status').className = 'status ok'; }
+      if (j.diagnostics && j.ok) out = j.diagnostics + '\n' + out;
+      $('out').textContent = out;
+    } catch (e) {
+      $('out').textContent = 'request failed: ' + e; $('status').textContent = 'error'; $('status').className = 'status bad'; show('out');
+    } finally { btn.disabled = false; }
+  }
+  $('go').addEventListener('click', compile);
+  document.addEventListener('keydown', e => { if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') { e.preventDefault(); compile(); } });
+  $('src').addEventListener('input', () => { $('srcinfo').textContent = $('src').value.length + ' bytes'; try { localStorage.setItem('frc.src', $('src').value); } catch (e) {} });
+  try { const s = localStorage.getItem('frc.src'); if (s) $('src').value = s; const t = localStorage.getItem('frc.tab'); if (t && panes.includes(t)) show(t); } catch (e) {}
+  $('srcinfo').textContent = $('src').value.length + ' bytes';
+  fetch('/api/info').then(r => r.json()).then(j => { $('info').textContent = 'frcc ' + j.version + ' · ' + j.target + ' · cranelift'; }).catch(() => {});
+  compile();
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,25 @@
+[package]
+name = "frc-fuzz"
+description = "Differential and robustness fuzzing for the Franker Compiler"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "frc-fuzz"
+path = "src/main.rs"
+
+[dependencies]
+frc-diagnostics = { workspace = true }
+frc-driver = { workspace = true }
+frc-ir = { workspace = true }
+frc-codegen = { workspace = true }
+frc-optimizer = { workspace = true }
+
+[lints]
+workspace = true
+
+[lib]
+doctest = false

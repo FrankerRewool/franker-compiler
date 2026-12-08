@@ -1,0 +1,22 @@
+[package]
+name = "frc-backend-native"
+description = "Franker native x86-64 code generator (register allocation, instruction encoding, ELF objects) — experimental"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+frc-ir = { workspace = true }
+frc-codegen = { workspace = true }
+target-lexicon = { workspace = true }
+
+[dev-dependencies]
+frc-ir-verifier = { workspace = true }
+
+[lints]
+workspace = true
+
+[lib]
+doctest = false

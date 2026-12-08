@@ -1,0 +1,25 @@
+[package]
+name = "frc-irgen"
+description = "Lowering of the typed HIR to Franker IR"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+frc-diagnostics = { workspace = true }
+frc-ast = { workspace = true }
+frc-sema = { workspace = true }
+frc-ir = { workspace = true }
+
+[dev-dependencies]
+frc-preprocessor = { workspace = true }
+frc-parser = { workspace = true }
+frc-ir-verifier = { workspace = true }
+
+[lints]
+workspace = true
+
+[lib]
+doctest = false

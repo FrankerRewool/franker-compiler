@@ -1,0 +1,22 @@
+[package]
+name = "frc-parser"
+description = "C parser for the Franker Compiler"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+frc-diagnostics = { workspace = true }
+frc-lexer = { workspace = true }
+frc-ast = { workspace = true }
+
+[dev-dependencies]
+frc-preprocessor = { workspace = true }
+
+[lints]
+workspace = true
+
+[lib]
+doctest = false

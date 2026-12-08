@@ -1,0 +1,22 @@
+[package]
+name = "frc-optimizer"
+description = "Optimization passes and pass manager for Franker IR"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+frc-parallel = { workspace = true }
+frc-ir = { workspace = true }
+frc-ir-verifier = { workspace = true }
+
+[dev-dependencies]
+frc-ir = { workspace = true }
+
+[lints]
+workspace = true
+
+[lib]
+doctest = false

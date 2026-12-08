@@ -1,0 +1,27 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo test --workspace
+      - run: cargo build --release -p frc-driver
+      - name: Package
+        run: |
+          mkdir -p dist/frcc-${GITHUB_REF_NAME}-linux-x86_64/{bin,lib}
+          cp target/release/frcc dist/frcc-${GITHUB_REF_NAME}-linux-x86_64/bin/
+          cp -r lib/include dist/frcc-${GITHUB_REF_NAME}-linux-x86_64/lib/
+          cp LICENSE README.md CHANGELOG.md dist/frcc-${GITHUB_REF_NAME}-linux-x86_64/
+          tar -C dist -czf frcc-${GITHUB_REF_NAME}-linux-x86_64.tar.gz frcc-${GITHUB_REF_NAME}-linux-x86_64
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: frcc-*.tar.gz
+          generate_release_notes: true

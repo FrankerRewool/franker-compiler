@@ -1,0 +1,302 @@
+#!/usr/bin/env bash
+# frcc-cc: a gcc-compatible command line for `frcc build`, for build systems
+# that call `$(CC)` (OpenSSL's Makefile, configure scripts).
+#
+# - C sources are compiled by `frcc build -c` with the options mapped below.
+#   Nothing a C file means is handed to another compiler.
+# - `-E` (with `-dM`: the macro list) runs `frcc preprocess`; `-MD`/`-MMD`
+#   (`-MF`, `-MT`, `-MQ`, `-MP`) write make dependencies while compiling
+#   (`frcc build --dep-file`). Build scripts learn from `-dM -E` that frcc
+#   is a gcc-compatible compiler (OpenSSL's Configure does).
+# - Assembler sources (`.s`, `.S`, `.sx`, `-x assembler…`) and the
+#   assembler probes of build scripts (`-Wa,-v -x assembler /dev/null`) go
+#   to the system compiler (`$FRCC_SYSTEM_CC`, default `cc`): frcc has no
+#   assembler.
+# - Linking (no `-c`) is done by the system compiler driver, which is also
+#   what `frcc build` links with; the C inputs of a link command are
+#   compiled by frcc first and replaced by their objects, every other
+#   argument reaches the linker driver unchanged.
+# - An option that would change what is compiled (semantics, ABI, code,
+#   linking) and that frcc does not implement is an error, never ignored.
+#   Options that only control diagnostics are accepted and have no effect.
+#
+# Environment: FRCC (the frcc binary; default: target/release/frcc of this
+# repository), FRCC_BACKEND (cranelift or franker-native), FRCC_SYSTEM_CC,
+# FRCC_JOBS (threads of one compile; default: 1 under a parallel make,
+# otherwise frcc's default).
+# Documentation: docs/FRCC_CC.md.
+#
+# Every compile runs this script, so it starts no other process before
+# `exec`ing frcc (no `uname`, `dirname`; `readlink` only to find frcc
+# when FRCC is unset): each fork cost about 3 ms per compile.
+
+set -u
+
+if [[ -z ${FRCC:-} ]]; then
+    self=$(readlink -f "$0")
+    FRCC=${self%/*}/../target/release/frcc
+fi
+SYS_CC=${FRCC_SYSTEM_CC:-cc}
+BACKEND=${FRCC_BACKEND:-cranelift}
+
+die() {
+    echo "frcc-cc: error: $*" >&2
+    exit 2
+}
+
+args=("$@")
+n=${#args[@]}
+
+# --- Assembler sources and probes: the system compiler. -------------------
+prev=""
+for a in "${args[@]}"; do
+    case "$a" in
+        *.s | *.S | *.sx) exec "$SYS_CC" "${args[@]}" ;;
+        -xassembler | -xassembler-with-cpp) exec "$SYS_CC" "${args[@]}" ;;
+    esac
+    if [[ $prev == -x && ($a == assembler || $a == assembler-with-cpp) ]]; then
+        exec "$SYS_CC" "${args[@]}"
+    fi
+    prev=$a
+done
+
+# --- Version queries (build scripts look for clang/gcc/GNU as). ------------
+if [[ $n -eq 1 ]]; then
+    case "${args[0]}" in
+        --version) "$FRCC" --version; exit $? ;;
+        -v) "$FRCC" --version >&2; exit $? ;;
+        -dumpversion) echo "0.1.0"; exit 0 ;;
+    esac
+fi
+
+# --- Parse. ----------------------------------------------------------------
+compile_only=0
+preprocess_only=0   # -E
+dump_macros=0       # -dM (with -E)
+dep=""              # -MD: all, -MMD: user (no system headers)
+dep_file=""         # -MF
+dep_targets=()      # -MT, -MQ
+dep_phony=0         # -MP
+dep_opts_seen=""    # the first of -MF/-MT/-MQ/-MP (they need -MD or -MMD)
+out=""
+c_inputs=()     # indices of C sources in args
+other_inputs=() # indices of other non-option arguments
+frcc_opts=()    # options for `frcc build`
+disable=()      # FRCC_DISABLE_PASSES entries
+want_debug=0
+pic_mode=pie   # pie (frcc's default), shared (-fPIC) or none (-fno-pic)
+link_driver_only=0
+
+case "$BACKEND" in
+    cranelift | franker-native) frcc_opts+=(--backend "$BACKEND") ;;
+    *) die "FRCC_BACKEND must be cranelift or franker-native, not '$BACKEND'" ;;
+esac
+
+i=0
+need_value() {
+    if ((i + 1 >= n)); then die "missing argument to '$1'"; fi
+}
+# A make target as gcc's -MQ quotes it.
+make_quote() {
+    local s=$1
+    s=${s//\$/\$\$}
+    s=${s// /\\ }
+    s=${s//\#/\\#}
+    printf '%s' "$s"
+}
+
+while ((i < n)); do
+    a=${args[i]}
+    case "$a" in
+        # Mode and output.
+        -c) compile_only=1 ;;
+        -o) need_value "$a"; i=$((i + 1)); out=${args[i]} ;;
+        -o?*) out=${a#-o} ;;
+        # Preprocessor: both `-Idir` and `-I dir` (likewise -D, -U).
+        -I | -D | -U) need_value "$a"; i=$((i + 1)); frcc_opts+=("$a" "${args[i]}") ;;
+        -I?* | -D?* | -U?*) frcc_opts+=("$a") ;;
+        # Optimization.
+        -O) frcc_opts+=(-O 1) ;;
+        -O0 | -O1 | -O2 | -O3 | -Os | -Oz) frcc_opts+=(-O "${a#-O}") ;;
+        -Og) frcc_opts+=(-O 1) ;;
+        -Ofast) die "-Ofast is not supported (it enables -ffast-math semantics)" ;;
+        -O*) die "unsupported optimization level '$a'" ;;
+        # Diagnostics only.
+        -w) frcc_opts+=(-w) ;;
+        -Werror) frcc_opts+=(--Werror) ;;
+        -Wa,*)
+            IFS=, read -r -a parts <<<"${a#-Wa,}"
+            for p in "${parts[@]}"; do
+                # frcc's objects already carry a `.note.GNU-stack` section
+                # marking the stack non-executable.
+                [[ $p == --noexecstack ]] || die "assembler option '$p' ('$a') has no frcc equivalent"
+            done
+            ;;
+        -Wl,*) ;; # linker options: used by the link step (below)
+        -Wp,*) die "preprocessor options ('$a') are not supported" ;;
+        -W* | -pedantic | -pedantic-errors | -fdiagnostics-* | -fno-diagnostics-* | -fmessage-length=*) ;;
+        # Code model and position independence; the last of these options
+        # counts (gcc 15: `-fno-pic -fPIC` is -fPIC, `-fPIC -fno-pie` is no
+        # PIC). frcc's default is code for a PIE executable; -fPIC/-fpic
+        # (the same on x86-64) is code for a shared library: `--shared-pic`,
+        # symbols another module can preempt are reached through the GOT.
+        -fPIC | -fpic) pic_mode=shared ;;
+        -fPIE | -fpie) pic_mode=pie ;;
+        -fno-pic | -fno-PIC | -fno-pie | -fno-PIE) pic_mode=none ;;
+        -fno-common | -fstrict-aliasing | -fno-stack-protector) ;; # frcc's behaviour already
+        -fno-strict-aliasing) disable+=(tbaa) ;;
+        -fno-builtin | -fno-builtin-*) disable+=(builtins) ;;
+        -fvisibility=default) ;;
+        -f*) die "unsupported option '$a'" ;;
+        # Machine.
+        -m64) ;; # frcc targets x86-64 (checked below)
+        -mavx2) frcc_opts+=(-m avx2) ;;
+        -msse2) frcc_opts+=(-m sse2) ;;
+        -mtune=*) ;; # scheduling only
+        -m*) die "unsupported machine option '$a'" ;;
+        # Threads: gcc's -pthread defines _REENTRANT and links libpthread.
+        -pthread) frcc_opts+=(-D _REENTRANT) ;;
+        # Language.
+        -std=gnu11 | -std=gnu1x) ;;
+        -std=c11 | -std=c1x | -std=iso9899:2011) frcc_opts+=(-D __STRICT_ANSI__) ;;
+        -std=*) die "'$a' is not supported: frcc implements C11 (gnu11 / c11)" ;;
+        -ansi) die "'-ansi' (C90) is not supported: frcc implements C11" ;;
+        -x)
+            need_value "$a"; i=$((i + 1))
+            [[ ${args[i]} == c || ${args[i]} == none ]] || die "language '${args[i]}' is not supported"
+            ;;
+        -xc | -xnone) ;;
+        -g | -g[0-3] | -ggdb | -ggdb[0-3] | -gdwarf*) want_debug=1 ;;
+        # Linking: for the link step (below); ignored when only compiling,
+        # as gcc ignores them.
+        -L | -l | -Xlinker | -T | -u | -z) need_value "$a"; i=$((i + 1)) ;;
+        -L?* | -l?* | -shared | -static | -static-pie | -rdynamic | -pie | -no-pie | -nostdlib | -nodefaultlibs | -nostartfiles | -s) ;;
+        # Preprocessing only: `frcc preprocess` (no line markers, as -P).
+        -E) preprocess_only=1 ;;
+        -P) ;;
+        -dM) dump_macros=1 ;;
+        -d*) die "'$a' is not supported (of the -d options only -dM, with -E)" ;;
+        # Make dependencies, written while compiling (`frcc build --dep-file`).
+        -MD) dep=all ;;
+        -MMD) dep=user ;;
+        -MF) need_value "$a"; i=$((i + 1)); dep_file=${args[i]}; dep_opts_seen=${dep_opts_seen:-$a} ;;
+        -MF?*) dep_file=${a#-MF}; dep_opts_seen=${dep_opts_seen:--MF} ;;
+        -MT) need_value "$a"; i=$((i + 1)); dep_targets+=("${args[i]}"); dep_opts_seen=${dep_opts_seen:-$a} ;;
+        -MT?*) dep_targets+=("${a#-MT}"); dep_opts_seen=${dep_opts_seen:--MT} ;;
+        -MQ) need_value "$a"; i=$((i + 1)); dep_targets+=("$(make_quote "${args[i]}")"); dep_opts_seen=${dep_opts_seen:-$a} ;;
+        -MQ?*) dep_targets+=("$(make_quote "${a#-MQ}")"); dep_opts_seen=${dep_opts_seen:--MQ} ;;
+        -MP) dep_phony=1; dep_opts_seen=${dep_opts_seen:-$a} ;;
+        # Not supported (would change what is compiled or produced).
+        -M | -MM) die "'$a' (dependencies instead of compiling) is not supported; use -MD or -MMD with -c" ;;
+        -S) die "'$a' is not supported (frcc emits objects, not assembly)" ;;
+        -include | -imacros | -isystem | -iquote | -idirafter | -isysroot) die "'$a' is not supported" ;;
+        -) die "reading the source from standard input is not supported" ;;
+        -*) die "unsupported option '$a'" ;;
+        *.c) c_inputs+=("$i") ;;
+        *) link_driver_only=1; other_inputs+=("$i") ;; # objects, archives, libraries, linker scripts; with -E a source
+    esac
+    i=$((i + 1))
+done
+
+if ((${#disable[@]})); then
+    joined=$(IFS=,; echo "${disable[*]}")
+    export FRCC_DISABLE_PASSES="${FRCC_DISABLE_PASSES:+$FRCC_DISABLE_PASSES,}$joined"
+fi
+case "$pic_mode" in
+    shared) frcc_opts+=(--shared-pic) ;;
+    none) frcc_opts+=(--no-pic) ;;
+esac
+if ((want_debug)); then
+    echo "frcc-cc: warning: -g: frcc emits no debug information" >&2
+fi
+# bash sets HOSTTYPE to the machine it runs on (the environment cannot
+# override it).
+case "$HOSTTYPE" in
+    x86_64) ;;
+    *) die "frcc targets x86-64; this machine is $HOSTTYPE" ;;
+esac
+# Threads of one compile. Under a parallel make (`make -jN`: MAKEFLAGS has
+# `-jN` or `-j`), make already runs a compile per core, and more threads
+# per compile only add CPU time: one thread then. FRCC_JOBS overrides.
+jobs=()
+if [[ -n ${FRCC_JOBS:-} ]]; then
+    jobs=(-j "$FRCC_JOBS")
+elif [[ " ${MAKEFLAGS:-} " =~ \ -j([0-9]*)\  && ${BASH_REMATCH[1]} != 1 ]]; then
+    jobs=(-j 1)
+fi
+
+# --- Preprocess only (-E): one source (any file name, e.g. /dev/null). ----
+if ((dump_macros && !preprocess_only)); then
+    die "'-dM' is only supported with -E"
+fi
+if ((preprocess_only)); then
+    [[ -z $dep && -z $dep_opts_seen ]] || die "dependency options with -E are not supported"
+    inputs=("${c_inputs[@]}" "${other_inputs[@]}")
+    ((${#inputs[@]} == 1)) || die "-E needs exactly one input file"
+    pp=(preprocess -q "${frcc_opts[@]}")
+    ((dump_macros)) && pp+=(--dump-macros)
+    [[ -n $out ]] && pp+=(-o "$out")
+    exec "$FRCC" "${pp[@]}" "${args[inputs[0]]}"
+fi
+
+# --- Make dependencies (-MD, -MMD): `frcc build --dep-file`. --------------
+if [[ -z $dep && -n $dep_opts_seen ]]; then
+    die "'$dep_opts_seen' needs -MD or -MMD"
+fi
+if [[ -n $dep ]]; then
+    ((compile_only)) || die "dependency files (-MD, -MMD) need -c"
+    if [[ -n $dep_file ]] && ((${#c_inputs[@]} > 1)); then
+        die "cannot specify -MF with multiple input files"
+    fi
+fi
+# The `frcc build` options (in `deps`) of the dependency file of the object
+# `$1` (gcc: -MF, else the object's name with `.d`).
+dep_opts() {
+    deps=()
+    [[ -n $dep ]] || return 0
+    local f=$dep_file
+    [[ -n $f ]] || f="${1%.*}.d"
+    deps=(--dep-file "$f")
+    local t
+    for t in "${dep_targets[@]}"; do deps+=(--dep-target "$t"); done
+    [[ $dep == user ]] && deps+=(--dep-no-system)
+    ((dep_phony)) && deps+=(--dep-phony)
+    return 0
+}
+
+# --- Compile only. ---------------------------------------------------------
+if ((compile_only)); then
+    ((${#c_inputs[@]})) || die "no C input files"
+    if ((link_driver_only)); then
+        echo "frcc-cc: warning: linker input files unused because linking is not done" >&2
+    fi
+    if [[ -n $out ]]; then
+        ((${#c_inputs[@]} == 1)) || die "cannot specify -o with -c and multiple files"
+        dep_opts "$out"
+        exec "$FRCC" build -c -q "${jobs[@]}" "${frcc_opts[@]}" "${deps[@]}" -o "$out" "${args[c_inputs[0]]}"
+    fi
+    # As gcc: `dir/x.c` gives `x.o` (and `x.d`) in the current directory.
+    status=0
+    for k in "${c_inputs[@]}"; do
+        src=${args[k]}
+        b=$(basename "$src")
+        dep_opts "${b%.c}.o"
+        "$FRCC" build -c -q "${jobs[@]}" "${frcc_opts[@]}" "${deps[@]}" -o "${b%.c}.o" "$src" || status=$?
+    done
+    exit "$status"
+fi
+
+# --- Compile the C inputs, then link with the system compiler driver. ------
+tmp=""
+if ((${#c_inputs[@]})); then
+    tmp=$(mktemp -d "${TMPDIR:-/tmp}/frcc-cc.XXXXXX") || die "cannot create a temporary directory"
+    trap 'rm -rf -- "$tmp"' EXIT
+fi
+link=("${args[@]}")
+for k in "${c_inputs[@]}"; do
+    src=${args[k]}
+    obj="$tmp/$k-$(basename "${src%.c}").o"
+    "$FRCC" build -c -q "${jobs[@]}" "${frcc_opts[@]}" -o "$obj" "$src" || exit $?
+    link[k]=$obj
+done
+"$SYS_CC" "${link[@]}"

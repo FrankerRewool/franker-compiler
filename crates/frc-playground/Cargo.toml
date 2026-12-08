@@ -1,0 +1,24 @@
+[package]
+name = "frc-playground"
+description = "Local web playground for the Franker Compiler (source → diagnostics, FIR, machine code, run)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "frc-playground"
+path = "src/main.rs"
+
+[dependencies]
+frc-diagnostics = { workspace = true }
+frc-driver = { workspace = true }
+frc-ir = { workspace = true }
+frc-optimizer = { workspace = true }
+frc-codegen = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+
+[lints]
+workspace = true

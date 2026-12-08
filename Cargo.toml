@@ -1,0 +1,94 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/frc-diagnostics",
+    "crates/frc-float",
+    "crates/frc-lexer",
+    "crates/frc-ast",
+    "crates/frc-preprocessor",
+    "crates/frc-parser",
+    "crates/frc-sema",
+    "crates/frc-ir",
+    "crates/frc-ir-verifier",
+    "crates/frc-irgen",
+    "crates/frc-optimizer",
+    "crates/frc-parallel",
+    "crates/frc-incremental",
+    "crates/frc-codegen",
+    "crates/frc-backend-cranelift",
+    "crates/frc-backend-native",
+    "crates/frc-driver",
+    "crates/frc-bench",
+    "crates/frc-playground",
+    "crates/frc-fuzz",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.85"
+license = "Apache-2.0"
+repository = "https://github.com/franker-compiler/franker-compiler"
+authors = ["Franker Compiler contributors"]
+
+[workspace.dependencies]
+frc-diagnostics = { path = "crates/frc-diagnostics" }
+frc-float = { path = "crates/frc-float" }
+frc-lexer = { path = "crates/frc-lexer" }
+frc-preprocessor = { path = "crates/frc-preprocessor" }
+frc-ast = { path = "crates/frc-ast" }
+frc-parser = { path = "crates/frc-parser" }
+frc-sema = { path = "crates/frc-sema" }
+frc-ir = { path = "crates/frc-ir" }
+frc-ir-verifier = { path = "crates/frc-ir-verifier" }
+frc-irgen = { path = "crates/frc-irgen" }
+frc-optimizer = { path = "crates/frc-optimizer" }
+frc-parallel = { path = "crates/frc-parallel" }
+frc-incremental = { path = "crates/frc-incremental" }
+frc-codegen = { path = "crates/frc-codegen" }
+frc-backend-cranelift = { path = "crates/frc-backend-cranelift" }
+frc-backend-native = { path = "crates/frc-backend-native" }
+frc-bench = { path = "crates/frc-bench" }
+frc-driver = { path = "crates/frc-driver" }
+
+clap = { version = "4.5", features = ["derive", "wrap_help"] }
+clap_complete = "4.5"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+anyhow = "1.0"
+target-lexicon = "0.13"
+cranelift-codegen = { version = "0.135", features = ["x86", "arm64", "riscv64"] }
+cranelift-frontend = "0.135"
+cranelift-module = "0.135"
+cranelift-object = "0.135"
+cranelift-native = "0.135"
+criterion = { version = "0.5", default-features = false }
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+missing_debug_implementations = "warn"
+unreachable_pub = "warn"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+module_name_repetitions = "allow"
+must_use_candidate = "allow"
+missing_errors_doc = "allow"
+missing_panics_doc = "allow"
+cast_possible_truncation = "allow"
+cast_sign_loss = "allow"
+cast_possible_wrap = "allow"
+too_many_lines = "allow"
+struct_excessive_bools = "allow"
+
+[profile.release]
+lto = "thin"
+codegen-units = 4
+debug = 1
+
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 2

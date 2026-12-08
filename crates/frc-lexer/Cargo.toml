@@ -1,0 +1,18 @@
+[package]
+name = "frc-lexer"
+description = "C11 lexer for the Franker Compiler"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+frc-diagnostics = { workspace = true }
+frc-float = { workspace = true }
+
+[lints]
+workspace = true
+
+[lib]
+doctest = false

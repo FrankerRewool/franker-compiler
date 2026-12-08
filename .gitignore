@@ -1,0 +1,38 @@
+# Rust build artifacts
+/target
+**/*.rs.bk
+Cargo.lock.bak
+
+# Object files and binaries
+*.o
+*.so
+*.a
+*.exe
+*.dll
+*.dylib
+
+# Benchmarks temporary
+/benchmarks/results/*.tmp
+/benchmarks/tools/*.so
+/benchmarks/tools/__pycache__/
+*.pyc
+
+# IDE / editor
+.vscode/
+.idea/
+*.swp
+*~
+.DS_Store
+
+# Claude AI
+.claude/
+
+# Local scratch
+*.log
+foo.gz
+q.c
+r.c
+wyniki_benchmark.md
+
+# OS
+Thumbs.db

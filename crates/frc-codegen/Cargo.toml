@@ -1,0 +1,19 @@
+[package]
+name = "frc-codegen"
+description = "Backend interface, targets and linking for the Franker Compiler"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+frc-parallel = { workspace = true }
+frc-ir = { workspace = true }
+target-lexicon = { workspace = true }
+
+[lints]
+workspace = true
+
+[lib]
+doctest = false

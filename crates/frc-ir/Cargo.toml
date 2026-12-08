@@ -1,0 +1,17 @@
+[package]
+name = "frc-ir"
+description = "Franker IR (FIR): typed SSA intermediate representation"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+frc-float = { workspace = true }
+
+[lints]
+workspace = true
+
+[lib]
+doctest = false

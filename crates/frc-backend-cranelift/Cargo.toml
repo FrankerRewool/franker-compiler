@@ -1,0 +1,32 @@
+[package]
+name = "frc-backend-cranelift"
+description = "Cranelift code generation backend for the Franker Compiler"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+frc-ir = { workspace = true }
+frc-codegen = { workspace = true }
+# Checks the functions `alloca.rs` splits.
+frc-ir-verifier = { workspace = true }
+# The x86-64 encoder (checked against GNU as) for the x87 helpers.
+frc-backend-native = { workspace = true }
+cranelift-codegen = { workspace = true }
+cranelift-frontend = { workspace = true }
+cranelift-module = { workspace = true }
+cranelift-object = { workspace = true }
+# The object `cranelift-object` writes, for the GNU symbol attributes it
+# has no interface for (weak imports, visibility, aliases, sections of
+# functions, constructor arrays; `symbols.rs`).
+object = { version = "0.39", default-features = false, features = ["write", "elf", "std"] }
+cranelift-native = { workspace = true }
+target-lexicon = { workspace = true }
+
+[lints]
+workspace = true
+
+[lib]
+doctest = false
